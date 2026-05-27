@@ -1,13 +1,20 @@
 /**
- * bz_math.c  – Trig tables, sqrt, RNG
+ * bz_math.c  – Battlezone Genesis Port: math utilities
  *
- * Sine table: 256 entries, 16.16 fixed-point, range [-65536, 65536].
- * Generated offline with: round(sin(i*2*pi/256) * 65536)
+ * - 256-entry 16.16 fixed-point sine/cosine tables (one full circle).
+ * - bz_sqrt: integer square root of a fix32 value (small inputs only).
+ * - bz_range: distance between two objects without fix32 overflow.
+ * - 16-bit LCG pseudo-random number generator.
+ *
+ * Sine table values: round(sin(i * 2*pi/256) * 65536)
+ * Stored in ROM (const) to keep work RAM free.
  */
 
 #include "bz_defs.h"
 
-/* 256-entry 16.16 sine table (one period) */
+/* ------------------------------------------------------------------ */
+/*  256-entry 16.16 sine table (one full circle = 256 entries)          */
+/* ------------------------------------------------------------------ */
 const fix32 bz_sin_tbl[256] = {
       0,  1608,  3212,  4808,  6393,  7962,  9512, 11039,
   12539, 14010, 15446, 16846, 18204, 19519, 20787, 22005,
@@ -43,9 +50,8 @@ const fix32 bz_sin_tbl[256] = {
  -12539,-11039, -9512, -7962, -6393, -4808, -3212, -1608,
 };
 
-/* Cosine = sine shifted by 64 entries */
+/* cos(i) = sin(i + 64) */
 const fix32 bz_cos_tbl[256] = {
-  /* cos(i) = sin(i+64) */
   32768, 32728, 32610, 32412, 32138, 31785, 31357, 30852,
   30273, 29621, 28898, 28105, 27245, 26320, 25330, 24279,
   23170, 22005, 20787, 19519, 18204, 16846, 15446, 14010,
@@ -81,44 +87,57 @@ const fix32 bz_cos_tbl[256] = {
 };
 
 /* ------------------------------------------------------------------ */
-/*  Integer square-root of a 16.16 fixed-point value.                   */
-/*  Returns 16.16 result.                                               */
+/*  Integer square root of a fix32 value.                               */
+/*  Input:  16.16 fixed-point value (must be >= 0 and < FIX(1000))     */
+/*  Output: 16.16 fixed-point result                                    */
+/*  Uses Babylonian (Newton-Raphson) method on the raw u32 bits,        */
+/*  then adjusts for the 16.16 scale.                                   */
+/*  For world-coordinate distances use bz_range() instead.              */
 /* ------------------------------------------------------------------ */
 fix32 bz_sqrt(fix32 val)
 {
+    u32 uval, x, prev;
     if (val <= 0) return 0;
-
-    /* Work in 32-bit integer space: we want sqrt(val>>16)*65536.
-       Compute sqrt of (val) as a 32-bit integer, then shift. */
-    u32 uval = (u32)val;
-    u32 root = 0, bit = 1u << 30;
-
-    /* Scale so that we're computing sqrt(val * 65536) = sqrt(val) * 256
-       to get a 8.8 result in integer, then shift left 8 for 16.16. */
-    /* Simple Babylonian on the raw value */
-    if (uval == 0) return 0;
-
-    /* Newton–Raphson starting from a rough estimate */
-    u32 x = uval >> 1;
+    uval = (u32)val;
+    x    = uval >> 1;
     if (x == 0) x = 1;
-    u32 prev;
     do {
         prev = x;
         x = (x + uval / x) >> 1;
     } while (x < prev);
-
-    /* x is now floor(sqrt(uval)) – this gives sqrt of the 16.16 number
-       as if it were an integer.  We want sqrt of the value it represents
-       (i.e., val/65536), as a 16.16 number.
-       sqrt(val/65536) * 65536  =  sqrt(val) * sqrt(65536) / sqrt(65536) * 65536
-                                 = sqrt(val) * 65536 / 256
-       But sqrt(uval) ≈ x (integer result).
-       So answer = x * 256   (since we divided by 65536 at integer level). */
-    return (fix32)(x * 256);
+    /* x = floor(sqrt(uval)).
+       sqrt(fix32_val) as fix32 = sqrt(uval/65536)*65536
+                                = sqrt(uval)*65536/256
+                                = x * 256                */
+    return (fix32)(x * 256u);
 }
 
 /* ------------------------------------------------------------------ */
-/*  Simple 16-bit LCG RNG                                               */
+/*  Safe distance between two world objects.                            */
+/*  Works in integer (UNFIX'd) coordinates to avoid the s32 overflow   */
+/*  that would occur squaring large fix32 world coords with FMUL.       */
+/*  Input coords are 16.16; output is 16.16 representing world units.  */
+/* ------------------------------------------------------------------ */
+fix32 bz_range(fix32 ax, fix32 ay, fix32 bx, fix32 by)
+{
+    s32 dx   = UNFIX(ax - bx);
+    s32 dy   = UNFIX(ay - by);
+    /* Max world distance ~2750 units; 2750^2 = 7562500 < 2^31: safe  */
+    u32 dsq  = (u32)(dx * dx + dy * dy);
+    u32 x, prev;
+    if (dsq == 0) return 0;
+    x = dsq >> 1;
+    if (x == 0) x = 1;
+    do {
+        prev = x;
+        x = (x + dsq / x) >> 1;
+    } while (x < prev);
+    /* x = integer sqrt of dsq (in integer world units); convert to fix32 */
+    return FIX((s32)x);
+}
+
+/* ------------------------------------------------------------------ */
+/*  16-bit LCG pseudo-random number generator                           */
 /* ------------------------------------------------------------------ */
 static u16 rng_state = 0xACE1;
 
@@ -131,23 +150,4 @@ u16 bz_rand(void)
 {
     rng_state = (u16)(rng_state * 25173u + 13849u);
     return rng_state;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Safe object range: compute distance in INTEGER world units,          */
-/*  return as fix32.  Avoids s32 overflow when world coords are large.   */
-/* ------------------------------------------------------------------ */
-fix32 bz_range(fix32 ax, fix32 ay, fix32 bx, fix32 by)
-{
-    s32 dx = UNFIX(ax - bx);
-    s32 dy = UNFIX(ay - by);
-    /* dx,dy in integer units; max ~2750, dx^2+dy^2 < 2*2750^2 ~15M -> fits s32 */
-    u32 dsq = (u32)(dx*dx + dy*dy);
-    if (dsq == 0) return 0;
-
-    u32 x = dsq >> 1;
-    if (x == 0) x = 1;
-    u32 prev;
-    do { prev = x; x = (x + dsq/x) >> 1; } while (x < prev);
-    return FIX((s32)x);
 }

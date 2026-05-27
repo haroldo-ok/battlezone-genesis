@@ -20,12 +20,8 @@ void bz_draw_object(const Object *g, const Object *pl);
 void bz_draw_explosion(const Object *g, const Object *pl);
 void bz_draw_crosshair(bool aligned);
 void bz_draw_cracks(void);
-void bz_draw_scanner(const Object *objects, u8 num_objects, const Object *pl);
 
-/* VDP upload */
+/* VDP tile upload (uploads only dirty 8x8 cells) */
 void bz_flush_to_vdp(u16 vram_tile_base);
-
-/* Extern: needed by world_to_pc inside bz_draw.c */
-/* (static, no export needed) */
 
 #endif /* BZ_DRAW_H */

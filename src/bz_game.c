@@ -739,8 +739,9 @@ static void move_super(Object *g, const Object *pl)
 /* ------------------------------------------------------------------ */
 static void move_missile(Object *g, const Object *pl, bool first)
 {
-    /* Missiles fly straight at the player's initial position,
-       gradually descending from their altitude. */
+    (void)first; /* reserved for future first-missile special behaviour */
+
+    /* Missiles descend while homing toward the player */
     g->z -= FIX(3);
     if (g->z < 0) g->z = 0;
 

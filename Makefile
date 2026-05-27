@@ -1,8 +1,14 @@
-# Battlezone - Sega Genesis Port
-# Requires SGDK 1.70  (set GDK env var to your SGDK root)
-# Usage:  make  -> build ROM
-#         make clean
+# Battlezone – Sega Genesis Port
+# Requires SGDK 1.70
+#
+# Usage:
+#   Set GDK to your SGDK root, then:
+#     make -f $(GDK)/makefile.gen       (direct, as shown in error log)
+#   OR:
+#     make                              (uses this wrapper)
+#
+# The SGDK makefile.gen auto-discovers all src/*.c files.
 
 GDK ?= /opt/sgdk
 
-include $(GDK)/makelib.gen
+include $(GDK)/makefile.gen
