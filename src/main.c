@@ -28,7 +28,6 @@ GameState *g_gs;
 
 /* ------------------------------------------------------------------ */
 /*  VRAM tile index for first framebuffer cell                           */
-/*  (tile 0 = blank; tiles 1..1000 = 3D view; SGDK font above that)   */
 /* ------------------------------------------------------------------ */
 #define FB_TILE_BASE  1u
 
@@ -40,19 +39,14 @@ static void init_vdp(void)
     u16 row, col;
 
     VDP_setScreenWidth320();
-
-    /* 64-wide plane fits 40 visible columns; 32-tall fits 28 rows     */
     VDP_setPlaneSize(64, 32, TRUE);
 
-    /* Standard SGDK VRAM addresses */
     VDP_setBGAAddress(0xC000);
     VDP_setBGBAddress(0xE000);
 
-    /* Clear both planes */
     VDP_clearPlane(BG_A, TRUE);
     VDP_clearPlane(BG_B, TRUE);
 
-    /* Scroll both planes to 0 */
     VDP_setHorizontalScroll(BG_A, 0);
     VDP_setVerticalScroll(BG_A, 0);
     VDP_setHorizontalScroll(BG_B, 0);
@@ -66,27 +60,24 @@ static void init_vdp(void)
         VDP_loadTileData(blank, 0, 1, CPU);
     }
 
-    /* Map rows 0-24 of plane A to framebuffer tiles (FB_TILE_BASE onward) */
-    for (row = 0; row < 25; row++) {
-        for (col = 0; col < 40; col++) {
-            u16 tile_idx = (u16)(FB_TILE_BASE + row * 40 + col);
+    /* Map rows 0-24 to framebuffer tiles */
+    for (row = 0; row < 25; row++)
+        for (col = 0; col < 40; col++)
             VDP_setTileMapXY(BG_A,
-                TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, tile_idx),
+                TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE,
+                               (u16)(FB_TILE_BASE + row * 40 + col)),
                 col, row);
-        }
-    }
+
     /* Rows 25-27: blank tiles (HUD text drawn on top) */
-    for (row = 25; row < 28; row++) {
-        for (col = 0; col < 40; col++) {
+    for (row = 25; row < 28; row++)
+        for (col = 0; col < 40; col++)
             VDP_setTileMapXY(BG_A,
                 TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, 0),
                 col, row);
-        }
-    }
 }
 
 /* ------------------------------------------------------------------ */
-/*  Seed the RNG from the VDP HV counter (changes every scanline)       */
+/*  Seed the RNG from VDP HV counter                                    */
 /* ------------------------------------------------------------------ */
 static void seed_rng(void)
 {
@@ -102,9 +93,10 @@ static void seed_rng(void)
 /* ------------------------------------------------------------------ */
 static void game_tick(GameState *gs)
 {
+    /* bz_handle_input always runs so pause/unpause works every frame  */
+    bz_handle_input(gs);
     if (gs->paused) return;
 
-    bz_handle_input(gs);
     bz_update_positions(gs);
     bz_update_projections(gs);
     bz_check_collisions(gs);
@@ -116,7 +108,7 @@ static void game_tick(GameState *gs)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Render one frame into the framebuffer then flush to VDP             */
+/*  Render one frame                                                     */
 /* ------------------------------------------------------------------ */
 static void render_frame(GameState *gs)
 {
@@ -126,23 +118,20 @@ static void render_frame(GameState *gs)
     bz_clear_view();
     bz_draw_horizon(pl->azm);
 
-    /* Blocks (background scenery) */
     for (i = BSTART; i < MAX_OBJECTS; i++) {
         const Object *g = &gs->obj[i];
         if (g->attr & (IS_ALIVE | ERASE))
             bz_draw_object(g, pl);
     }
-
-    /* Enemies and their salvos */
     for (i = ESTART; i < SSTART; i++) {
         const Object *g = &gs->obj[i];
-        if      (g->attr & (IS_ALIVE | ERASE))           bz_draw_object(g, pl);
-        else if (g->attr & (IS_EXPLODING | EXERASE))     bz_draw_explosion(g, pl);
+        if      (g->attr & (IS_ALIVE | ERASE))        bz_draw_object(g, pl);
+        else if (g->attr & (IS_EXPLODING | EXERASE))  bz_draw_explosion(g, pl);
     }
     for (i = SSTART; i < BSTART; i++) {
         const Object *s = &gs->obj[i];
-        if      (s->attr & IS_ALIVE)                      bz_draw_object(s, pl);
-        else if (s->attr & (IS_EXPLODING | EXERASE))      bz_draw_explosion(s, pl);
+        if      (s->attr & IS_ALIVE)                   bz_draw_object(s, pl);
+        else if (s->attr & (IS_EXPLODING | EXERASE))   bz_draw_explosion(s, pl);
     }
 
     bz_draw_crosshair(gs->aligned);
@@ -155,12 +144,39 @@ static void render_frame(GameState *gs)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Wait on title screen until Start is pressed                         */
+/*  Title screen: show it, wait for Start pressed AND released          */
 /* ------------------------------------------------------------------ */
 static void wait_for_start(void)
 {
     bz_hud_title();
+
+    /* Wait for Start to be pressed */
     JOY_waitPress(JOY_1, BUTTON_START);
+
+    /* Wait for Start to be fully released.
+       Critical: without this, bz_handle_input() sees Start still held
+       on the very first frame, last_pad==0 so the edge-detect fires,
+       and paused is set to TRUE immediately.                          */
+    while (JOY_readJoypad(JOY_1) & BUTTON_START)
+        SYS_doVBlankProcess();
+
+    /* Two extra silent frames to flush any joypad latency             */
+    SYS_doVBlankProcess();
+    SYS_doVBlankProcess();
+
+    /* Clear the title plane before the 3D view takes over             */
+    VDP_clearPlane(BG_A, TRUE);
+
+    /* Re-map the framebuffer tiles (clearPlane wiped the tile map)    */
+    {
+        u16 row, col;
+        for (row = 0; row < 25; row++)
+            for (col = 0; col < 40; col++)
+                VDP_setTileMapXY(BG_A,
+                    TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE,
+                                   (u16)(FB_TILE_BASE + row * 40 + col)),
+                    col, row);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,16 +185,18 @@ static void wait_for_start(void)
 static void new_game(GameState *gs)
 {
     u16 i;
-    /* Zero entire state */
     for (i = 0; i < sizeof(GameState); i++) ((u8*)gs)[i] = 0;
 
     gs->lives        = 3;
-    gs->scorebase    = 0;
     gs->nextmissile  = 1200;
     gs->firstmissile = TRUE;
 
     bz_init_objects(gs);
-    bz_place_objects(gs);
+
+    /* Explicitly reset the static last_pad inside bz_handle_input by
+       calling it once with a zeroed state; the function will record 0
+       as the previous pad state, preventing false edge-detects.       */
+    bz_reset_input();
 }
 
 /* ------------------------------------------------------------------ */
@@ -186,7 +204,6 @@ static void new_game(GameState *gs)
 /* ------------------------------------------------------------------ */
 int main(bool hard_reset)
 {
-    /* Suppress unused-parameter warning */
     (void)hard_reset;
 
     JOY_init();
@@ -195,24 +212,24 @@ int main(bool hard_reset)
     bz_hud_init();
     seed_rng();
 
-    /* Static game state in BSS (saves stack space) */
     static GameState gs_storage;
     g_gs = &gs_storage;
 
 restart:
     new_game(g_gs);
     wait_for_start();
+    bz_place_objects(g_gs);
 
-    /* Main game loop */
     while (!g_gs->game_over) {
         SYS_doVBlankProcess();
         game_tick(g_gs);
         render_frame(g_gs);
     }
 
-    /* Game over screen */
     bz_hud_game_over(g_gs->score);
     JOY_waitPress(JOY_1, BUTTON_START);
+    while (JOY_readJoypad(JOY_1) & BUTTON_START)
+        SYS_doVBlankProcess();
     goto restart;
 
     return 0;

@@ -19,6 +19,9 @@ static void move_missile(Object *g, const Object *pl, bool first);
 static void move_copter(Object *g, const Object *pl);
 static void move_lander(Object *g, const Object *pl);
 
+/* Edge-detect state for bz_handle_input / bz_reset_input */
+u16 bz_last_pad = 0;
+
 /* ------------------------------------------------------------------ */
 /*  Object-array helpers                                                 */
 /* ------------------------------------------------------------------ */
@@ -191,52 +194,46 @@ void bz_place_objects(GameState *gs)
 void bz_handle_input(GameState *gs)
 {
     Object *pl = &gs->obj[0];
-    if (!(pl->attr & IS_ALIVE)) return;
+    u16 pad    = JOY_readJoypad(JOY_1);
 
-    u16 pad = JOY_readJoypad(JOY_1);
+    /* Pause toggle: always active, even while dead or paused           */
+    if ((pad & BTN_PAUSE) && !(bz_last_pad & BTN_PAUSE))
+        gs->paused = !gs->paused;
 
-    /* Rotation */
-    if (pad & BTN_LEFT)
-        pl->rotate = -FIX(2);   /* ~1.4 deg/frame (256 units/circle) */
-    else if (pad & BTN_RIGHT)
-        pl->rotate =  FIX(2);
-    else
-        pl->rotate = 0;
+    /* Movement and fire only when alive and not paused                 */
+    if ((pl->attr & IS_ALIVE) && !gs->paused) {
 
-    /* Speed */
-    if (pad & BTN_FWD)
-        pl->speed = FIX(2);
-    else if (pad & BTN_BACK)
-        pl->speed = -FIX(1);
-    else
-        pl->speed = 0;
+        /* Rotation */
+        if      (pad & BTN_LEFT)  pl->rotate = -FIX(2);
+        else if (pad & BTN_RIGHT) pl->rotate =  FIX(2);
+        else                      pl->rotate =  0;
 
-    /* Fire: A button (edge-triggered via pressed state) */
-    static u16 last_pad = 0;
-    if ((pad & BTN_FIRE) && !(last_pad & BTN_FIRE)) {
-        /* Find a free salvo */
-        u8 i;
-        for (i = 0; i < pl->nsalvos; i++) {
-            Object *s = &gs->obj[pl->salvo_idx + i];
-            if (!(s->attr & STILL_THERE)) {
-                s->attr   = START_LIVING;
-                s->ecount = 0;
-                s->x      = pl->x;
-                s->y      = pl->y;
-                s->z      = 0;
-                s->azm    = pl->azm;
-                s->speed  = FIX(40);
-                s->owner_idx = 0;
-                break;
+        /* Speed */
+        if      (pad & BTN_FWD)  pl->speed =  FIX(2);
+        else if (pad & BTN_BACK) pl->speed = -FIX(1);
+        else                     pl->speed =  0;
+
+        /* Fire: edge-triggered on A button                             */
+        if ((pad & BTN_FIRE) && !(bz_last_pad & BTN_FIRE)) {
+            u8 i;
+            for (i = 0; i < pl->nsalvos; i++) {
+                Object *s = &gs->obj[pl->salvo_idx + i];
+                if (!(s->attr & STILL_THERE)) {
+                    s->attr      = START_LIVING;
+                    s->ecount    = 0;
+                    s->x         = pl->x;
+                    s->y         = pl->y;
+                    s->z         = 0;
+                    s->azm       = pl->azm;
+                    s->speed     = FIX(40);
+                    s->owner_idx = 0;
+                    break;
+                }
             }
         }
     }
 
-    /* Pause */
-    if ((pad & BTN_PAUSE) && !(last_pad & BTN_PAUSE))
-        gs->paused = !gs->paused;
-
-    last_pad = pad;
+    bz_last_pad = pad;
 }
 
 /* ------------------------------------------------------------------ */
@@ -785,4 +782,15 @@ static void move_lander(Object *g, const Object *pl)
         g->z -= FIX(1);
         if (g->z < 0) g->z = 0;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Reset edge-detect state before a new game starts.                   */
+/*  Primes bz_last_pad with the current pad reading so any buttons      */
+/*  still held from the title screen (e.g. Start) are not treated as   */
+/*  fresh presses on the first game frame.                              */
+/* ------------------------------------------------------------------ */
+void bz_reset_input(void)
+{
+    bz_last_pad = JOY_readJoypad(JOY_1);
 }
